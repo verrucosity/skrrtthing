@@ -4,6 +4,7 @@ import { Page } from "../components/layout/Page";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
 import { StatusDot, statusLabels } from "../components/ui/StatusDot";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -17,10 +18,13 @@ import { openExternal } from "../lib/external";
 import {
   DEFAULT_WEEKLY_TEMPLATE,
   DEFAULT_SATURDAY_TEMPLATE,
+  DEFAULT_GIMBUS_TEMPLATE,
   renderWeeklyText,
   renderSaturdayText,
+  renderGimbusText,
 } from "../lib/textOutput";
-import { formatTime } from "../lib/format";
+import { completedGimbusGoals, GIMBUS_STEP } from "../lib/weeklyGoal";
+import { formatPoints, formatTime } from "../lib/format";
 import { isInSaturdayWindow } from "../lib/weeklyWindow";
 import { APP_VERSION, checkForUpdatesVerbose } from "../hooks/useUpdateChecker";
 
@@ -37,6 +41,7 @@ export function Settings() {
         <StreamlabsSection />
         <StartingPointSection />
         <SaturdayOverrideSection />
+        <GimbusOverrideSection />
         <WeeklyOutputSection />
         <GeneralSection />
         <TestEventsSection />
@@ -412,6 +417,142 @@ function SaturdayOverrideSection() {
   );
 }
 
+function GimbusOverrideSection() {
+  const points = useGoalStore((s) => s.gimbusPoints);
+  const setGimbusPoints = useGoalStore((s) => s.setGimbusPoints);
+  const active = useSettingsStore((s) => s.gimbusActive);
+  const stepOverride = useSettingsStore((s) => s.gimbusStepOverride);
+  const update = useSettingsStore((s) => s.update);
+  // Starts empty on purpose: the counter moves live during a gauntlet, and a
+  // prefilled box would let "Set" roll it back to an old number.
+  const [value, setValue] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [stepValue, setStepValue] = useState(stepOverride != null ? String(stepOverride) : "");
+  // What the switch was flipped to, while it waits on "are you sure?".
+  const [pendingActive, setPendingActive] = useState<boolean | null>(null);
+
+  const parsed = Number(value);
+  const valid = value.trim() !== "" && Number.isFinite(parsed) && parsed >= 0;
+
+  const parsedStep = Number(stepValue);
+  const stepValid = stepValue.trim() === "" || (Number.isFinite(parsedStep) && parsedStep > 0);
+
+  const days = completedGimbusGoals(points, stepOverride ?? GIMBUS_STEP);
+
+  function apply() {
+    if (!valid) return;
+    setGimbusPoints(parsed);
+    setValue("");
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  }
+
+  function applyStep() {
+    if (!stepValid) return;
+    update({ gimbusStepOverride: stepValue.trim() === "" ? null : parsedStep });
+  }
+
+  return (
+    <Card title="Gimbus Override">
+      <div className="space-y-4">
+        <p className="text-xs text-zinc-500">
+          For the Gimbus Gauntlet. It counts up in hundreds and adds a star for each one, and every
+          star is another day into the new year. It never resets on its own, not on Sunday and not
+          on Saturday, and the Contribution Breakdown stops resetting while it's on.
+        </p>
+
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-edge bg-raised px-3 py-2 text-xs text-zinc-300">
+          <span>
+            <span className="font-medium text-zinc-100">Gimbus Mode</span>
+            <br />
+            <span className="text-zinc-500">
+              Everything that comes in counts toward Gimbus while this is on. Turn it off to go back
+              to the normal weekly goal. The Gimbus count is saved.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={active}
+            onChange={(e) => setPendingActive(e.target.checked)}
+            className="h-4 w-4 shrink-0 accent-[#9147ff]"
+          />
+        </label>
+
+        <div className="flex items-end gap-2">
+          <Input
+            label="Gimbus points"
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setSaved(false);
+            }}
+            placeholder="0"
+            inputMode="numeric"
+          />
+          <Button onClick={apply} disabled={!valid || parsed === points} variant="primary">
+            Set
+          </Button>
+        </div>
+        <p className="text-xs text-zinc-500">
+          Gimbus is currently at <span className="font-mono text-zinc-300">{points}</span> points,
+          that's <span className="font-mono text-zinc-300">{days}</span>{" "}
+          {days === 1 ? "day" : "days"} into the new year. Set it to 0 to start a new gauntlet.
+        </p>
+        {saved && <p className="text-xs text-emerald-400">Gimbus counter updated.</p>}
+
+        <div className="border-t border-edge pt-4">
+          <div className="flex items-end gap-2">
+            <Input
+              label="Custom denominator (default 100)"
+              value={stepValue}
+              onChange={(e) => setStepValue(e.target.value)}
+              onBlur={applyStep}
+              placeholder="100"
+              inputMode="numeric"
+            />
+            <Button onClick={applyStep} disabled={!stepValid} variant="secondary">
+              {stepOverride == null ? "Set" : "Update"}
+            </Button>
+          </div>
+          <p className="mt-2 text-xs text-zinc-500">
+            Replaces the normal 100-point step for Gimbus targets, stars and days. Leave blank and
+            set to use the default 100.
+          </p>
+        </div>
+      </div>
+
+      <Modal
+        open={pendingActive !== null}
+        title={pendingActive ? "Turn on Gimbus Mode?" : "Turn off Gimbus Mode?"}
+        onClose={() => setPendingActive(null)}
+        closeLabel="Cancel"
+        actions={[
+          {
+            label: pendingActive ? "Yes, turn it on" : "Yes, turn it off",
+            onClick: () => {
+              if (pendingActive !== null) update({ gimbusActive: pendingActive });
+              setPendingActive(null);
+            },
+          },
+        ]}
+      >
+        {pendingActive ? (
+          <p>
+            Are you sure? Everything that comes in will count toward Gimbus, which is at{" "}
+            {formatPoints(points)} points right now. The weekly and Saturday goals stop counting
+            until you turn it off.
+          </p>
+        ) : (
+          <p>
+            Are you sure? New contributions will go back to the normal weekly and Saturday goals.
+            Your Gimbus count of {formatPoints(points)} points is saved.
+          </p>
+        )}
+      </Modal>
+    </Card>
+  );
+}
+
 function WeeklyOutputSection() {
   const enabled = useSettingsStore((s) => s.weeklyOutputEnabled);
   const path = useSettingsStore((s) => s.weeklyOutputPath);
@@ -424,6 +565,10 @@ function WeeklyOutputSection() {
   const writeError = useTextOutputStore((s) => s.weeklyError);
   const saturdayForced = useSettingsStore((s) => s.saturdayForced);
   const inWindow = isInSaturdayWindow() || saturdayForced;
+  const gimbusPoints = useGoalStore((s) => s.gimbusPoints);
+  const gimbusActive = useSettingsStore((s) => s.gimbusActive);
+  const gimbusTemplate = useSettingsStore((s) => s.gimbusOutputTemplate);
+  const gimbusStep = useSettingsStore((s) => s.gimbusStepOverride) ?? GIMBUS_STEP;
 
   return (
     <Card
@@ -446,7 +591,8 @@ function WeeklyOutputSection() {
           add a <span className="text-zinc-400">Text (GDI+)</span> source, turn on{" "}
           <span className="text-zinc-400">Read from file</span>, and point it at this file. During
           the Saturday 7pm to Sunday 7pm PT window it switches over to the Saturday goal, then
-          switches back to the weekly goal once the window closes.
+          switches back to the weekly goal once the window closes. Gimbus mode overrides both for
+          as long as it's on.
         </p>
         <Input
           label="Output file"
@@ -468,12 +614,25 @@ function WeeklyOutputSection() {
           placeholder={DEFAULT_SATURDAY_TEMPLATE}
           hint="Placeholders: {current}, {target}, {stars}"
         />
+        <Input
+          label="Gimbus format"
+          value={gimbusTemplate}
+          onChange={(e) => update({ gimbusOutputTemplate: e.target.value })}
+          placeholder={DEFAULT_GIMBUS_TEMPLATE}
+          hint="Placeholders: {current}, {target}, {stars}, {days}"
+        />
         <p className="text-xs text-zinc-500">
           Preview:{" "}
-          <span className="font-mono text-zinc-300">
-            {inWindow ? renderSaturdayText(saturday.points, saturdayTemplate) : renderWeeklyText(weekPoints, template)}
+          <span className="break-all font-mono text-zinc-300">
+            {gimbusActive
+              ? renderGimbusText(gimbusPoints, gimbusTemplate, gimbusStep)
+              : inWindow
+                ? renderSaturdayText(saturday.points, saturdayTemplate)
+                : renderWeeklyText(weekPoints, template)}
           </span>
-          {inWindow ? (
+          {gimbusActive ? (
+            <span className="ml-2 text-emerald-400">(showing Gimbus goal now)</span>
+          ) : inWindow ? (
             <span className="ml-2 text-emerald-400">(showing Saturday goal now)</span>
           ) : (
             <span className="ml-2 text-zinc-600">(showing weekly goal, Saturday takes over at 7pm PT)</span>

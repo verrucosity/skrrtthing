@@ -47,6 +47,7 @@ function emptyData(now = new Date()): GoalData {
       windowStart: null,
       points: 0,
     },
+    gimbusPoints: 0,
     history: [],
     log: [],
   };
@@ -101,6 +102,7 @@ interface GoalStore extends GoalData {
   resetEverything(): void;
   setPoints(points: number): void;
   setSaturdayPoints(points: number): void;
+  setGimbusPoints(points: number): void;
 }
 
 export const useGoalStore = create<GoalStore>((set, get) => {
@@ -116,12 +118,17 @@ export const useGoalStore = create<GoalStore>((set, get) => {
       const afterSync = satSync ? { ...state, ...satSync } : state;
       const changes = patch(afterSync);
 
+      // While Gimbus mode is on it takes over completely: the contribution
+      // goes to the Gimbus counter, and both weekly and Saturday sit still.
+      const inGimbus = useSettingsStore.getState().gimbusActive;
+
       // Once Saturday has actually been snapshotted for this window, a
       // contribution counts ONLY toward Saturday. Weekly freezes at
       // whatever it was when the window opened, it doesn't get this
       // contribution at all, not even after Saturday closes.
       const saturday = changes.saturday ?? afterSync.saturday;
-      const inSnapshottedSaturday = saturdayActive(now) && saturday.windowStart === saturdayKey(now);
+      const inSnapshottedSaturday =
+        !inGimbus && saturdayActive(now) && saturday.windowStart === saturdayKey(now);
       const saturdayNext = inSnapshottedSaturday
         ? { ...saturday, points: roundPoints(saturday.points + points) }
         : saturday;
@@ -132,11 +139,12 @@ export const useGoalStore = create<GoalStore>((set, get) => {
         week: {
           ...afterSync.week,
           ...changes.week,
-          points: inSnapshottedSaturday
+          points: inSnapshottedSaturday || inGimbus
             ? afterSync.week.points
             : roundPoints(afterSync.week.points + points),
         },
         saturday: saturdayNext,
+        gimbusPoints: inGimbus ? roundPoints(afterSync.gimbusPoints + points) : afterSync.gimbusPoints,
         log: [
           { id: crypto.randomUUID(), at: now.toISOString(), points, ...entry },
           ...afterSync.log,
@@ -153,6 +161,7 @@ export const useGoalStore = create<GoalStore>((set, get) => {
       stats: s.stats,
       week: s.week,
       saturday: s.saturday,
+      gimbusPoints: s.gimbusPoints,
       history: s.history,
       log: s.log,
     };
@@ -300,6 +309,10 @@ export const useGoalStore = create<GoalStore>((set, get) => {
         return;
       }
 
+      // During a Gimbus Gauntlet the contribution breakdown keeps building
+      // across weeks instead of starting over with the rest.
+      const { gimbusActive } = useSettingsStore.getState();
+
       // Archive the finished week (skip completely empty ones) and start fresh.
       const history = [...state.history];
       if (state.week.points > 0) {
@@ -321,9 +334,9 @@ export const useGoalStore = create<GoalStore>((set, get) => {
           bits: 0,
           subs: 0,
           donationCents: 0,
-          pointsFromBits: 0,
-          pointsFromSubs: 0,
-          pointsFromDonations: 0,
+          pointsFromBits: gimbusActive ? (state.week.pointsFromBits ?? 0) : 0,
+          pointsFromSubs: gimbusActive ? (state.week.pointsFromSubs ?? 0) : 0,
+          pointsFromDonations: gimbusActive ? (state.week.pointsFromDonations ?? 0) : 0,
         },
       });
       persist();
@@ -394,6 +407,34 @@ export const useGoalStore = create<GoalStore>((set, get) => {
               at: new Date().toISOString(),
               kind: "manual" as const,
               label: "Manual adjustment (Saturday)",
+              detail: `Set to ${formatPoints(rounded)}`,
+              points: delta,
+            },
+            ...state.log,
+          ].slice(0, LOG_LIMIT),
+        };
+      });
+      persist();
+    },
+
+    /**
+     * Manually set the Gimbus counter, e.g. to pick up a gauntlet that's
+     * already in progress or to start a new one at 0. Doesn't touch the
+     * weekly, Saturday or lifetime numbers.
+     */
+    setGimbusPoints(points) {
+      if (!Number.isFinite(points) || points < 0) return;
+      const rounded = roundPoints(points);
+      set((state) => {
+        const delta = roundPoints(rounded - state.gimbusPoints);
+        return {
+          gimbusPoints: rounded,
+          log: [
+            {
+              id: crypto.randomUUID(),
+              at: new Date().toISOString(),
+              kind: "manual" as const,
+              label: "Manual adjustment (Gimbus)",
               detail: `Set to ${formatPoints(rounded)}`,
               points: delta,
             },

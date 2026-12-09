@@ -74,6 +74,8 @@ export interface GoalData {
   stats: Stats;
   week: WeekState;
   saturday: SaturdayState;
+  /** The Gimbus Gauntlet counter. Only moves while Gimbus mode is on, never resets on its own. */
+  gimbusPoints: number;
   history: WeekSummary[];
   log: LogEntry[];
 }
@@ -106,6 +108,13 @@ export interface Settings {
    */
   weeklyStepOverride: number | null;
   saturdayStepOverride: number | null;
+  /**
+   * Gimbus Gauntlet mode: while on, contributions count toward the Gimbus
+   * counter instead of the weekly or Saturday goal.
+   */
+  gimbusActive: boolean;
+  gimbusOutputTemplate: string;
+  gimbusStepOverride: number | null;
 }
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error";

@@ -31,6 +31,7 @@ export interface StreamlabsCallbacks {
  */
 export class StreamlabsSocket {
   private socket: SocketIOClient.Socket | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private seenDonationIds = new Set<string>();
 
   constructor(private callbacks: StreamlabsCallbacks) {}
@@ -41,20 +42,34 @@ export class StreamlabsSocket {
 
     const socket = io(`${SOCKET_URL}?token=${encodeURIComponent(token)}`, {
       transports: ["websocket"],
-      reconnection: true,
-      reconnectionAttempts: 8,
+      reconnection: true, // retries for as long as it takes
       reconnectionDelayMax: 30_000,
+      forceNew: true,
     });
     this.socket = socket;
 
     socket.on("connect", () => this.callbacks.onStatus("connected"));
-    socket.on("reconnecting", () => this.callbacks.onStatus("connecting"));
-    socket.on("connect_error", () => {
-      // socket.io keeps retrying; only surface the terminal failure below.
+    socket.on("reconnecting", (attempt: number) => {
+      // After a few tries, say so while still retrying.
+      if (attempt > 8) {
+        this.callbacks.onStatus(
+          "error",
+          "Can't reach Streamlabs, still trying. If this keeps up, double check the socket token",
+        );
+      } else {
+        this.callbacks.onStatus("connecting");
+      }
     });
-    socket.on("reconnect_failed", () => {
-      this.callbacks.onStatus("error", "Couldn't reach Streamlabs, double check the socket token");
-      this.disconnectSocket();
+    socket.on("connect_error", () => {
+      // socket.io keeps retrying; "reconnecting" above reports the progress.
+    });
+    socket.on("disconnect", (reason: string) => {
+      this.callbacks.onStatus("connecting");
+      // socket.io retries a dropped connection by itself, but not when
+      // Streamlabs is the one hanging up, so do that one ourselves.
+      if (reason === "io server disconnect") {
+        this.retryTimer = setTimeout(() => this.connect(token), 5_000);
+      }
     });
     socket.on("event", (data: StreamlabsEvent) => this.handleEvent(data));
   }
@@ -87,6 +102,8 @@ export class StreamlabsSocket {
   }
 
   private disconnectSocket(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     if (this.socket) {
       this.socket.removeAllListeners();
       this.socket.close();

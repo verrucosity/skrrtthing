@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { Settings } from "../types";
 import { loadSettings, saveSettings } from "../lib/storage";
-import { DEFAULT_WEEKLY_TEMPLATE, DEFAULT_SATURDAY_TEMPLATE } from "../lib/textOutput";
+import { DEFAULT_WEEKLY_TEMPLATE, DEFAULT_SATURDAY_TEMPLATE, DEFAULT_GIMBUS_TEMPLATE } from "../lib/textOutput";
 
 const defaults: Settings = {
   onboardingComplete: false,
@@ -15,6 +15,9 @@ const defaults: Settings = {
   saturdayForced: false,
   weeklyStepOverride: null,
   saturdayStepOverride: null,
+  gimbusActive: false,
+  gimbusOutputTemplate: DEFAULT_GIMBUS_TEMPLATE,
+  gimbusStepOverride: null,
 };
 
 interface SettingsStore extends Settings {
@@ -47,6 +50,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       saturdayForced,
       weeklyStepOverride,
       saturdayStepOverride,
+      gimbusActive,
+      gimbusOutputTemplate,
+      gimbusStepOverride,
     } = get();
     void saveSettings({
       onboardingComplete,
@@ -60,6 +66,9 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
       saturdayForced,
       weeklyStepOverride,
       saturdayStepOverride,
+      gimbusActive,
+      gimbusOutputTemplate,
+      gimbusStepOverride,
     } satisfies Settings);
   },
 }));

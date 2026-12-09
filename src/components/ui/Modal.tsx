@@ -8,9 +8,10 @@ interface ModalProps {
   onClose(): void;
   children: ReactNode;
   actions?: { label: string; onClick(): void; variant?: "primary" | "secondary" }[];
+  closeLabel?: string;
 }
 
-export function Modal({ open, title, onClose, children, actions }: ModalProps) {
+export function Modal({ open, title, onClose, children, actions, closeLabel = "Close" }: ModalProps) {
   if (!open) return null;
 
   return (
@@ -31,7 +32,7 @@ export function Modal({ open, title, onClose, children, actions }: ModalProps) {
 
         <div className="flex gap-2">
           <Button variant="secondary" onClick={onClose} className="flex-1">
-            Close
+            {closeLabel}
           </Button>
           {actions?.map((action) => (
             <Button

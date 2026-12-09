@@ -23,6 +23,16 @@
 export const WEEKLY_STEP = 57;
 export const SATURDAY_STEP = 19;
 export const SATURDAY_DIVISOR = 3;
+export const GIMBUS_STEP = 100;
+
+/**
+ * One star per completed goal. Capped so a typo in a points box (or a tiny
+ * custom step) can't build a string big enough to freeze or crash the app.
+ */
+const MAX_STARS = 1000;
+function starString(count: number): string {
+  return "*".repeat(Math.min(count, MAX_STARS));
+}
 
 /** How many complete weekly goals have been passed. */
 export function completedWeeklyGoals(points: number, step: number = WEEKLY_STEP): number {
@@ -36,7 +46,7 @@ export function weeklyTarget(points: number, step: number = WEEKLY_STEP): number
 
 /** Stars for completed weekly goals, one per step passed. */
 export function weeklyStars(points: number, step: number = WEEKLY_STEP): string {
-  return "*".repeat(completedWeeklyGoals(points, step));
+  return starString(completedWeeklyGoals(points, step));
 }
 
 /** Progress through the current weekly goal (0..step). */
@@ -60,5 +70,23 @@ export function saturdayTarget(saturdayPoints: number, step: number = SATURDAY_S
 
 /** Stars for completed Saturday goals, one per step passed during the window. */
 export function saturdayStars(saturdayPoints: number, step: number = SATURDAY_STEP): string {
-  return "*".repeat(completedSaturdayGoals(saturdayPoints, step));
+  return starString(completedSaturdayGoals(saturdayPoints, step));
+}
+
+/**
+ * How many Gimbus hundreds (or custom steps) have been passed. Each one adds
+ * another day of the gauntlet into the new year.
+ */
+export function completedGimbusGoals(gimbusPoints: number, step: number = GIMBUS_STEP): number {
+  return Math.floor(gimbusPoints / step);
+}
+
+/** The Gimbus target (100, 200, 300... or a custom step). */
+export function gimbusTarget(gimbusPoints: number, step: number = GIMBUS_STEP): number {
+  return (completedGimbusGoals(gimbusPoints, step) + 1) * step;
+}
+
+/** Stars for the Gimbus Gauntlet, one per step passed. */
+export function gimbusStars(gimbusPoints: number, step: number = GIMBUS_STEP): string {
+  return starString(completedGimbusGoals(gimbusPoints, step));
 }

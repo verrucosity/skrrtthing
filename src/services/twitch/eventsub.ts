@@ -1,4 +1,4 @@
-import { createSubscription } from "./api";
+import { createSubscription, TwitchApiError } from "./api";
 import type {
   BitsUseEvent,
   EventSubMessage,
@@ -42,6 +42,7 @@ export class TwitchEventSub {
   private auth: TwitchAuth | null = null;
   private keepaliveTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveMs = 40_000;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private intentionalClose = false;
   private seenMessageIds = new Set<string>();
@@ -68,6 +69,7 @@ export class TwitchEventSub {
   }
 
   connect(auth: TwitchAuth): void {
+    this.teardown();
     this.auth = auth;
     this.intentionalClose = false;
     this.reconnectAttempts = 0;
@@ -91,8 +93,12 @@ export class TwitchEventSub {
         return;
       }
       // Only the active (or soon-to-be-active) socket resets the watchdog.
-      if (ws === this.ws || msg.metadata.message_type === "session_welcome") {
+      const takingOver =
+        !!replacing && replacing === this.ws && msg.metadata.message_type === "session_welcome";
+      if (ws === this.ws || takingOver) {
         this.handleMessage(msg, ws, replacing);
+      } else if (msg.metadata.message_type === "session_welcome") {
+        ws.close(); // a leftover from a connection we already moved on from
       }
     };
     ws.onclose = () => {
@@ -103,7 +109,10 @@ export class TwitchEventSub {
     ws.onerror = () => {
       // onclose fires afterwards and owns the reconnect.
     };
-    if (!replacing) this.ws = ws;
+    if (!replacing) {
+      this.ws = ws;
+      this.armKeepalive(); // also covers a connection that never says hello
+    }
   }
 
   private handleMessage(
@@ -125,9 +134,11 @@ export class TwitchEventSub {
           replacing.onclose = null;
           replacing.close();
           this.ws = ws;
+          this.clearReconnect();
+          this.reconnectAttempts = 0;
           this.callbacks.onStatus("connected");
         } else {
-          void this.subscribeAll(session.id);
+          void this.subscribeAll(session.id, ws);
         }
         break;
       }
@@ -149,17 +160,27 @@ export class TwitchEventSub {
     }
   }
 
-  private async subscribeAll(sessionId: string): Promise<void> {
+  private async subscribeAll(sessionId: string, ws: WebSocket): Promise<void> {
     if (!this.auth) return;
     const condition = { broadcaster_user_id: this.auth.broadcasterId };
     try {
       for (const type of TOPICS) {
         await createSubscription(this.auth, sessionId, type, "1", condition);
       }
+      if (ws !== this.ws) return; // that connection is already gone
       this.reconnectAttempts = 0;
       this.callbacks.onStatus("connected");
     } catch (err) {
-      this.fail(err instanceof Error ? err.message : String(err));
+      if (ws !== this.ws) return;
+      // A rejected token won't fix itself. Anything else (internet not quite
+      // back, Twitch having a moment) is worth another try.
+      if (err instanceof TwitchApiError && (err.status === 401 || err.status === 403)) {
+        this.fail(err.message);
+        return;
+      }
+      this.clearKeepalive();
+      this.dropSocket();
+      this.scheduleReconnect();
     }
   }
 
@@ -221,8 +242,10 @@ export class TwitchEventSub {
   private armKeepalive(): void {
     this.clearKeepalive();
     this.keepaliveTimer = setTimeout(() => {
-      // No keepalive within the window: the connection is dead.
-      this.ws?.close();
+      // No keepalive within the window: the connection is dead. Drop it here
+      // instead of waiting for the browser to notice.
+      this.dropSocket();
+      if (!this.intentionalClose) this.scheduleReconnect();
     }, this.keepaliveMs);
   }
 
@@ -232,17 +255,26 @@ export class TwitchEventSub {
   }
 
   private scheduleReconnect(): void {
-    if (!this.auth) return;
-    if (this.reconnectAttempts >= 8) {
-      this.fail("Lost connection to Twitch and reconnecting kept failing");
-      return;
-    }
+    if (!this.auth || this.reconnectTimer) return;
     const delay = Math.min(30_000, 1000 * 2 ** this.reconnectAttempts);
     this.reconnectAttempts += 1;
-    this.callbacks.onStatus("connecting");
-    setTimeout(() => {
+    // Never give up, an outage in the middle of a long stream has to recover
+    // on its own. After a few tries, say so while still retrying.
+    if (this.reconnectAttempts > 8) {
+      this.callbacks.onStatus("error", "Lost connection to Twitch, still trying to reconnect");
+    } else {
+      this.callbacks.onStatus("connecting");
+    }
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.dropSocket();
       if (!this.intentionalClose) this.open(EVENTSUB_URL);
     }, delay);
+  }
+
+  private clearReconnect(): void {
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
   }
 
   private fail(message: string): void {
@@ -252,6 +284,11 @@ export class TwitchEventSub {
 
   private teardown(): void {
     this.clearKeepalive();
+    this.clearReconnect();
+    this.dropSocket();
+  }
+
+  private dropSocket(): void {
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.onmessage = null;

@@ -2,7 +2,10 @@ import { useGoalStore } from "../../stores/goalStore";
 import { formatPoints } from "../../lib/format";
 import { Card } from "../ui/Card";
 
-/** Where this week's points have come from, as simple proportional bars. */
+/**
+ * Where this week's points have come from, as simple proportional bars. While
+ * Gimbus mode is on they carry over from week to week.
+ */
 export function BreakdownCard() {
   const week = useGoalStore((s) => s.week);
   const rows = [

@@ -17,9 +17,11 @@ export function useAppInit(): boolean {
     started.current = true;
 
     void (async () => {
+      // Settings go first: loading the goal data can run a weekly rollover,
+      // which has to know whether Gimbus or forced Saturday mode is on.
+      await useSettingsStore.getState().hydrate();
       await Promise.all([
         useGoalStore.getState().hydrate(),
-        useSettingsStore.getState().hydrate(),
         useFeedbackStore.getState().hydrate(),
       ]);
 

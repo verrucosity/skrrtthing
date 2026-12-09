@@ -1,6 +1,6 @@
 [package]
 name = "goaldock"
-version = "0.3.5"
+version = "0.3.6"
 description = "Weekly community goal tracker for Twitch"
 authors = ["verrucosity"]
 license = "MIT"
